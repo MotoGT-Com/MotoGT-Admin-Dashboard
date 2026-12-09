@@ -29,11 +29,15 @@ import {
   Maximize2,
   Minimize2,
 } from "lucide-react";
-import { productService, type Product } from "@/lib/services/product.service";
+import {
+  productService,
+  type Product,
+  type ProductVariant,
+} from "@/lib/services/product.service";
 import { categoryService, type Category } from "@/lib/services/category.service";
 import { carService, type Car } from "@/lib/services/car.service";
 import { settingsService } from "@/lib/services/settings.service";
-import type { CartLine } from "@/lib/orders/cart";
+import { cartLineKey, type CartLine } from "@/lib/orders/cart";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { LoadingState } from "@/components/loading-state";
@@ -358,12 +362,49 @@ export function ProductPicker({ cart, onAdd }: ProductPickerProps) {
 
   const cartQtyByProduct = useMemo(() => {
     const map: Record<string, number> = {};
-    for (const line of cart) map[line.productId] = line.quantity;
+    for (const line of cart) {
+      map[line.productId] = (map[line.productId] ?? 0) + line.quantity;
+    }
     return map;
   }, [cart]);
 
-  const remainingStock = (product: Product) => {
-    const stock = product.stockQuantity;
+  const cartQtyByLine = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const line of cart) map[cartLineKey(line)] = line.quantity;
+    return map;
+  }, [cart]);
+
+  // Products with sizes are sold per size: stock lives on each variant.
+  const [selectedVariants, setSelectedVariants] = useState<
+    Record<string, string>
+  >({});
+
+  const activeVariants = (product: Product): ProductVariant[] =>
+    (product.variants ?? []).filter((v) => v.isActive && v.id);
+
+  const variantLabel = (v: ProductVariant) =>
+    [v.size, v.color].filter(Boolean).join(" / ") || v.sku || "Variant";
+
+  const selectedVariantOf = (product: Product): ProductVariant | null => {
+    const chosen = selectedVariants[product.id];
+    if (!chosen) return null;
+    return activeVariants(product).find((v) => v.id === chosen) ?? null;
+  };
+
+  const productStock = (product: Product): number | null => {
+    const variants = activeVariants(product);
+    if (variants.length) {
+      return variants.reduce((sum, v) => sum + (v.stockQuantity ?? 0), 0);
+    }
+    return product.stockQuantity ?? null;
+  };
+
+  const remainingStock = (product: Product, variant?: ProductVariant | null) => {
+    if (variant) {
+      const key = cartLineKey({ productId: product.id, variantId: variant.id });
+      return Math.max(0, (variant.stockQuantity ?? 0) - (cartQtyByLine[key] ?? 0));
+    }
+    const stock = productStock(product);
     if (stock == null) return null;
     return Math.max(0, stock - (cartQtyByProduct[product.id] ?? 0));
   };
@@ -385,7 +426,14 @@ export function ProductPicker({ cart, onAdd }: ProductPickerProps) {
   };
 
   const handleAdd = (product: Product) => {
-    const remaining = remainingStock(product);
+    const hasVariants = activeVariants(product).length > 0;
+    const variant = selectedVariantOf(product);
+    if (hasVariants && !variant) {
+      toast.error(`Choose a size for "${getProductName(product, languageCode)}".`);
+      return;
+    }
+    const lineKey = cartLineKey({ productId: product.id, variantId: variant?.id });
+    const remaining = remainingStock(product, variant);
     if (remaining != null && remaining <= 0) {
       toast.error(
         `No more stock available for "${getProductName(product, languageCode)}".`,
@@ -393,7 +441,7 @@ export function ProductPicker({ cart, onAdd }: ProductPickerProps) {
       return;
     }
 
-    const selectedQty = getQuantity(product.id, remaining);
+    const selectedQty = getQuantity(lineKey, remaining);
     const qtyToAdd =
       remaining == null ? selectedQty : Math.min(selectedQty, remaining);
 
@@ -404,15 +452,18 @@ export function ProductPicker({ cart, onAdd }: ProductPickerProps) {
       return;
     }
 
+    const baseName = getProductName(product, languageCode);
     onAdd({
       productId: product.id,
-      name: getProductName(product, languageCode),
+      name: baseName,
       unitPrice: product.price,
       quantity: qtyToAdd,
-      imageUrl: product.mainImage || null,
-      stockQuantity: product.stockQuantity,
+      imageUrl: variant?.mainImage || product.mainImage || null,
+      stockQuantity: variant ? variant.stockQuantity : product.stockQuantity,
+      variantId: variant?.id ?? null,
+      variantLabel: variant ? variantLabel(variant) : null,
     });
-    setQuantities((prev) => ({ ...prev, [product.id]: 1 }));
+    setQuantities((prev) => ({ ...prev, [lineKey]: 1 }));
   };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -616,15 +667,23 @@ export function ProductPicker({ cart, onAdd }: ProductPickerProps) {
             products.map((product) => {
               const inCartQty = cartQtyByProduct[product.id];
               const name = getProductName(product, languageCode);
-              const stock = product.stockQuantity;
+              const variants = activeVariants(product);
+              const hasVariants = variants.length > 0;
+              const variant = selectedVariantOf(product);
+              const stock = productStock(product);
               // Unknown/null stock must not block — only known stock ≤ 0 is OOS.
               const outOfStock = stock != null && stock <= 0;
-              const remaining = remainingStock(product);
+              const remaining = remainingStock(product, variant);
               const atStockLimit = remaining != null && remaining <= 0;
-              const selectedQty = getQuantity(product.id, remaining);
+              const lineKey = cartLineKey({
+                productId: product.id,
+                variantId: variant?.id,
+              });
+              const selectedQty = getQuantity(lineKey, remaining);
               const plusDisabled =
                 remaining != null && selectedQty >= remaining;
-              const addDisabled = outOfStock || atStockLimit;
+              const addDisabled =
+                outOfStock || atStockLimit || (hasVariants && !variant);
               return (
                 <div
                   key={product.id}
@@ -655,9 +714,46 @@ export function ProductPicker({ cart, onAdd }: ProductPickerProps) {
                         ? ` · ${product.category.name}`
                         : ""}
                       {!outOfStock && remaining != null
-                        ? ` · ${remaining} available`
+                        ? ` · ${remaining} available${variant ? ` in ${variantLabel(variant)}` : ""}`
                         : ""}
                     </p>
+                    {hasVariants && !outOfStock ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {!variant ? (
+                          <span className="text-xs text-muted-foreground mr-1">
+                            Size:
+                          </span>
+                        ) : null}
+                        {variants.map((v) => {
+                          const left = remainingStock(product, v) ?? 0;
+                          const selected = variant?.id === v.id;
+                          return (
+                            <button
+                              type="button"
+                              key={v.id}
+                              disabled={left <= 0 && !selected}
+                              onClick={() =>
+                                setSelectedVariants((prev) => ({
+                                  ...prev,
+                                  [product.id]: v.id as string,
+                                }))
+                              }
+                              className={cn(
+                                "rounded-md border px-2 py-0.5 text-xs transition",
+                                selected
+                                  ? "border-primary bg-primary text-primary-foreground"
+                                  : "border-border hover:border-primary/60",
+                                left <= 0 &&
+                                  !selected &&
+                                  "opacity-40 line-through cursor-not-allowed",
+                              )}
+                            >
+                              {variantLabel(v)} · {left}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                   </div>
                   <p className="font-semibold text-sm w-24 text-right">
                     {currency} {product.price.toFixed(2)}
@@ -668,7 +764,7 @@ export function ProductPicker({ cart, onAdd }: ProductPickerProps) {
                       size="icon-sm"
                       disabled={selectedQty <= 1}
                       onClick={() =>
-                        setQuantity(product.id, selectedQty - 1, remaining)
+                        setQuantity(lineKey, selectedQty - 1, remaining)
                       }
                     >
                       <Minus size={14} />
@@ -681,7 +777,7 @@ export function ProductPicker({ cart, onAdd }: ProductPickerProps) {
                       size="icon-sm"
                       disabled={plusDisabled || outOfStock}
                       onClick={() =>
-                        setQuantity(product.id, selectedQty + 1, remaining)
+                        setQuantity(lineKey, selectedQty + 1, remaining)
                       }
                     >
                       <Plus size={14} />

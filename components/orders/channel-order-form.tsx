@@ -17,7 +17,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { CartLine } from "@/lib/orders/cart";
+import { cartLineKey, type CartLine } from "@/lib/orders/cart";
 import type { ChannelPaymentMethod } from "@/lib/domain/channels";
 import { orderService } from "@/lib/services/order.service";
 import { resolveStoreId } from "@/lib/stores/resolve-store-id";
@@ -221,7 +221,7 @@ export function ChannelOrderForm({
   const addToCart = (line: CartLine) => {
     let toastMessage: string | null = null;
     setCart((prev) => {
-      const existing = prev.find((l) => l.productId === line.productId);
+      const existing = prev.find((l) => cartLineKey(l) === cartLineKey(line));
       const stockCap =
         line.stockQuantity ?? existing?.stockQuantity ?? null;
 
@@ -234,7 +234,7 @@ export function ChannelOrderForm({
               : `Only ${stockCap} in stock for "${existing.name}".`;
           if (existing.quantity >= stockCap) return prev;
           return prev.map((l) =>
-            l.productId === line.productId
+            cartLineKey(l) === cartLineKey(line)
               ? {
                   ...l,
                   quantity: stockCap,
@@ -245,7 +245,7 @@ export function ChannelOrderForm({
           );
         }
         return prev.map((l) =>
-          l.productId === line.productId
+          cartLineKey(l) === cartLineKey(line)
             ? {
                 ...l,
                 quantity: desired,
@@ -275,15 +275,15 @@ export function ChannelOrderForm({
     if (toastMessage) toast.error(toastMessage);
   };
 
-  const updateCartQuantity = (productId: string, qty: number) => {
+  const updateCartQuantity = (key: string, qty: number) => {
     if (qty <= 0) {
-      setCart((prev) => prev.filter((line) => line.productId !== productId));
+      setCart((prev) => prev.filter((line) => cartLineKey(line) !== key));
       return;
     }
     let toastMessage: string | null = null;
     setCart((prev) =>
       prev.map((line) => {
-        if (line.productId !== productId) return line;
+        if (cartLineKey(line) !== key) return line;
         const stockCap = line.stockQuantity;
         if (stockCap != null && qty > stockCap) {
           toastMessage = `Only ${stockCap} in stock for "${line.name}".`;
@@ -295,8 +295,8 @@ export function ChannelOrderForm({
     if (toastMessage) toast.error(toastMessage);
   };
 
-  const removeFromCart = (productId: string) => {
-    setCart((prev) => prev.filter((line) => line.productId !== productId));
+  const removeFromCart = (key: string) => {
+    setCart((prev) => prev.filter((line) => cartLineKey(line) !== key));
   };
 
   // --- WhatsApp conversation note (UI-only until backend) ---
@@ -413,6 +413,7 @@ export function ChannelOrderForm({
               }),
           items: cart.map((line) => ({
             productId: line.productId,
+            ...(line.variantId ? { variantId: line.variantId } : {}),
             quantity: line.quantity,
           })),
           paymentMethod,
@@ -676,7 +677,7 @@ export function ChannelOrderForm({
                 <div className="space-y-3">
                   {cart.map((line) => (
                     <div
-                      key={line.productId}
+                      key={cartLineKey(line)}
                       className="flex gap-3 border-b border-border pb-3 last:border-0 last:pb-0"
                     >
                       <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-md bg-muted">
@@ -689,9 +690,16 @@ export function ChannelOrderForm({
                       </div>
                       <div className="min-w-0 flex-1 space-y-2">
                         <div className="flex items-start justify-between gap-2">
-                          <p className="text-sm font-medium leading-snug line-clamp-2">
-                            {line.name}
-                          </p>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium leading-snug line-clamp-2">
+                              {line.name}
+                            </p>
+                            {line.variantLabel ? (
+                              <p className="text-xs text-muted-foreground">
+                                Size: {line.variantLabel}
+                              </p>
+                            ) : null}
+                          </div>
                           <Button
                             variant="ghost"
                             size="icon-sm"
@@ -708,7 +716,7 @@ export function ChannelOrderForm({
                               size="icon-sm"
                               onClick={() =>
                                 updateCartQuantity(
-                                  line.productId,
+                                  cartLineKey(line),
                                   line.quantity - 1
                                 )
                               }
@@ -727,7 +735,7 @@ export function ChannelOrderForm({
                               }
                               onClick={() =>
                                 updateCartQuantity(
-                                  line.productId,
+                                  cartLineKey(line),
                                   line.quantity + 1
                                 )
                               }
@@ -933,7 +941,7 @@ export function ChannelOrderForm({
         confirmLabel="Remove"
         onConfirm={() => {
           if (pendingCartRemove) {
-            removeFromCart(pendingCartRemove.productId);
+            removeFromCart(cartLineKey(pendingCartRemove));
           }
           setPendingCartRemove(null);
         }}
@@ -997,7 +1005,7 @@ function SaleConfirmation({
           <div className="space-y-2">
             {sale.items.map((line) => (
               <div
-                key={line.productId}
+                key={cartLineKey(line)}
                 className="flex items-start gap-3 text-sm"
               >
                 <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-muted">
@@ -1011,6 +1019,7 @@ function SaleConfirmation({
                 <div className="min-w-0 flex-1">
                   <p className="font-medium leading-snug">{line.name}</p>
                   <p className="text-xs text-muted-foreground">
+                    {line.variantLabel ? `Size ${line.variantLabel} · ` : ""}
                     {line.quantity} × JOD {line.unitPrice.toFixed(2)}
                   </p>
                 </div>
