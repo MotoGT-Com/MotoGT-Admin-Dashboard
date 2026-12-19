@@ -68,6 +68,14 @@ interface PromoCodeFormData {
   usageLimitTotal: string;
 }
 
+/** datetime-local fields show local time, so the saved UTC time must be shifted. */
+function toLocalInputValue(value: string | Date): string {
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+}
+
 const initialFormData: PromoCodeFormData = {
   code: "",
   isActive: true,
@@ -147,10 +155,10 @@ export default function PromoCodesPage() {
         code: promoCode.code,
         isActive: promoCode.isActive,
         startsAt: promoCode.startsAt
-          ? new Date(promoCode.startsAt).toISOString().slice(0, 16)
+          ? toLocalInputValue(promoCode.startsAt)
           : "",
         endsAt: promoCode.endsAt
-          ? new Date(promoCode.endsAt).toISOString().slice(0, 16)
+          ? toLocalInputValue(promoCode.endsAt)
           : "",
         discountType: promoCode.discountType,
         discountValue: promoCode.discountValue.toString(),
@@ -186,9 +194,13 @@ export default function PromoCodesPage() {
       // Add optional fields only if they have values
       if (formData.startsAt) {
         payload.startsAt = new Date(formData.startsAt).toISOString();
+      } else if (editingPromoCode?.startsAt) {
+        payload.startsAt = null; // emptied here: remove it
       }
       if (formData.endsAt) {
         payload.endsAt = new Date(formData.endsAt).toISOString();
+      } else if (editingPromoCode?.endsAt) {
+        payload.endsAt = null;
       }
       if (formData.currency) {
         payload.currency = formData.currency;

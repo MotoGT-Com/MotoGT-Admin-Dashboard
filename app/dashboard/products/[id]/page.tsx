@@ -53,7 +53,6 @@ import {
   wasProductImageRemoved,
   buildSetPrimaryImagePayload,
   buildSetSecondaryImagePayload,
-  sumVariantStock,
   getEffectiveStockQuantity,
 } from "@/lib/services/product.service";
 import {
@@ -460,15 +459,37 @@ export default function ProductDetailPage() {
       const englishLangId = getEnglishLanguageId(languages);
       const arabicLangId = getArabicLanguageId(languages);
 
+      // Send stock and price only when they were edited here: this form may have
+      // been open while orders were coming in, and would put sold items back.
+      const stockEdited = editedVariants
+        ? editedVariants.some(
+            (v, i) => v.stockQuantity !== product.variants![i].stockQuantity,
+          )
+        : parseInt(formData.stockQuantity) !== getEffectiveStockQuantity(product);
+      const priceEdited = parseFloat(formData.price) !== Number(product.price);
+
+      const savedSpecs = product.specs?.[selectedLanguage.code];
+      // An empty value removes the specification
+      const specifications = (["color", "material"] as const)
+        .filter((key) => formData[key] !== (savedSpecs?.[key]?.value || ""))
+        .map((key) => ({
+          ...(englishLangId ? { languageId: englishLangId } : {}),
+          specKey: key,
+          specValue: formData[key],
+          specType: "text" as const,
+          isFilterable: true,
+        }));
+
       const updatedProductData = {
         itemCode: formData.itemCode,
         categoryId: formData.categoryId,
-        subCategoryId: formData.subCategoryId || undefined,
-        price: parseFloat(formData.price),
-        stockQuantity: editedVariants
-          ? sumVariantStock(editedVariants)
-          : parseInt(formData.stockQuantity),
-        variants: editedVariants?.map((v) => ({
+        subCategoryId:
+          formData.subCategoryId || (product.subCategoryId ? null : undefined),
+        ...(priceEdited ? { price: parseFloat(formData.price) } : {}),
+        ...(stockEdited && !editedVariants
+          ? { stockQuantity: parseInt(formData.stockQuantity) }
+          : {}),
+        variants: !stockEdited ? undefined : editedVariants?.map((v) => ({
           sku: v.sku,
           size: v.size ?? null,
           color: v.color ?? null,
@@ -492,31 +513,7 @@ export default function ProductDetailPage() {
             description: formData.descriptionAr || undefined,
           },
         ],
-        specifications:
-          formData.color || formData.material
-            ? [
-                ...(formData.color
-                  ? [
-                      {
-                        specKey: "color",
-                        specValue: formData.color,
-                        specType: "text" as const,
-                        isFilterable: true,
-                      },
-                    ]
-                  : []),
-                ...(formData.material
-                  ? [
-                      {
-                        specKey: "material",
-                        specValue: formData.material,
-                        specType: "text" as const,
-                        isFilterable: true,
-                      },
-                    ]
-                  : []),
-              ]
-            : undefined,
+        ...(specifications.length > 0 ? { specifications } : {}),
       };
 
       await productService.updateProduct(productId, updatedProductData);

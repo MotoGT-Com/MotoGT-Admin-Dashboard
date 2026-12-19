@@ -348,6 +348,7 @@ export function ChannelOrderForm({
     setPaymentMethod(null);
     setWhatsappNote("");
     setConfirmingCancel(false);
+    idempotencyKeyRef.current = null;
   };
 
   // --- Complete sale ---
@@ -355,7 +356,9 @@ export function ChannelOrderForm({
     null
   );
   const [submitting, setSubmitting] = useState(false);
-  const idempotencyKeyRef = useRef<string | null>(null);
+  // The key lets a retry of the same sale find the first attempt. A different sale
+  // needs its own key, or the server answers with the previous order.
+  const idempotencyKeyRef = useRef<{ key: string; sale: string } | null>(null);
 
   const canComplete =
     Boolean(resolvedCustomer) && cart.length > 0 && Boolean(paymentMethod);
@@ -379,13 +382,6 @@ export function ChannelOrderForm({
         ? userPhone(resolvedCustomer.user)
         : resolvedCustomer.phone;
 
-    if (!idempotencyKeyRef.current) {
-      idempotencyKeyRef.current =
-        typeof crypto !== "undefined" && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `pos-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    }
-
     setSubmitting(true);
     try {
       const storeId = await resolveStoreId();
@@ -398,8 +394,7 @@ export function ChannelOrderForm({
             ? false
             : undefined;
 
-      const order = await orderService.createChannelOrder(
-        {
+      const sale = {
           storeId,
           channel,
           ...(resolvedCustomer.kind === "existing"
@@ -424,8 +419,21 @@ export function ChannelOrderForm({
             channel === "whatsapp" && whatsappNote.trim()
               ? whatsappNote.trim()
               : undefined,
-        },
-        idempotencyKeyRef.current,
+        };
+      const saleSignature = JSON.stringify(sale);
+      if (idempotencyKeyRef.current?.sale !== saleSignature) {
+        idempotencyKeyRef.current = {
+          sale: saleSignature,
+          key:
+            typeof crypto !== "undefined" && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `pos-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        };
+      }
+
+      const order = await orderService.createChannelOrder(
+        sale,
+        idempotencyKeyRef.current.key,
       );
 
       const customerId =
@@ -462,7 +470,6 @@ export function ChannelOrderForm({
 
   const startNewSale = () => {
     setCompletedSale(null);
-    idempotencyKeyRef.current = null;
     resetFlow();
   };
 

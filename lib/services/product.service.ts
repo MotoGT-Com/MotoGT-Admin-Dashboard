@@ -175,7 +175,10 @@ export interface CreateProductRequest {
   variants?: ProductVariant[];
 }
 
-export interface UpdateProductRequest extends Partial<CreateProductRequest> {
+export interface UpdateProductRequest
+  extends Partial<Omit<CreateProductRequest, 'subCategoryId'>> {
+  /** null removes it */
+  subCategoryId?: string | null;
   main_image?: string | null;
   secondary_image?: string | null;
 }

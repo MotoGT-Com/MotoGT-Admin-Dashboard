@@ -1100,6 +1100,9 @@ export default function ProductsPage() {
         }
       }
 
+      const english = productToEdit.translations?.find((t) => t.languageCode === "en");
+      const arabic = productToEdit.translations?.find((t) => t.languageCode === "ar");
+
       setEditingProduct(productToEdit);
       setIsComingSoon(
         productToEdit.stockQuantity === COMING_SOON_STOCK_QUANTITY &&
@@ -1107,14 +1110,16 @@ export default function ProductsPage() {
       );
       setFormData({
         itemCode: productToEdit.itemCode,
-        name: productToEdit.name || "",
+        name: english?.name || productToEdit.name || "",
+        nameAr: arabic?.name || "",
+        descriptionAr: arabic?.description || "",
         sellingPrice: productToEdit.price.toString(),
         productType: productToEdit.productTypeId || "",
         carMake: "",
         carModel: "",
         carYearFrom: "",
         carYearTo: "",
-        description: productToEdit.description || "",
+        description: english?.description || productToEdit.description || "",
         quantity: getEffectiveStockQuantity(productToEdit).toString(),
         material: productToEdit.material || "",
         category: productToEdit.categoryId,
@@ -1561,6 +1566,29 @@ export default function ProductsPage() {
       let savedProduct;
 
       if (editingProduct) {
+        // Editing must not publish an archived product
+        delete productData.isActive;
+        // Only send stock and price that were changed here: orders may have come in
+        // since this dialog opened, and old numbers would put sold items back.
+        if (parseFloat(formData.sellingPrice) === Number(editingProduct.price)) {
+          delete productData.price;
+        }
+        const savedVariants = editingProduct.variants ?? [];
+        if (hasVariants) {
+          delete productData.stockQuantity;
+          const pick = (v: any) =>
+            JSON.stringify([v.sku, v.size || null, v.color || null, Number(v.priceAdjustment), v.stockQuantity, v.isActive, v.mainImage || null, v.images ?? []]);
+          const sameVariants =
+            variants.length === savedVariants.length &&
+            variants.every((v, i) => pick(v) === pick(savedVariants[i]));
+          if (sameVariants) delete productData.variants;
+        } else if (
+          savedVariants.length === 0 &&
+          parseInt(formData.quantity) === getEffectiveStockQuantity(editingProduct)
+        ) {
+          delete productData.stockQuantity;
+        }
+
         // Update existing product
         savedProduct = await productService.updateProduct(
           editingProduct.id,
@@ -1572,11 +1600,21 @@ export default function ProductsPage() {
       }
 
       // Upload images after product is created/updated
+      // Photos the product already has keep their place; only new ones are uploaded
+      const savedUrls = new Set([
+        editingProduct?.mainImage,
+        editingProduct?.secondaryImage,
+        ...(editingProduct?.images ?? []),
+      ]);
       if (uploadedImages.length > 0 && savedProduct) {
-        const primaryImage = uploadedImages.find((img) => img.isPrimary);
-        const secondaryImage = uploadedImages.find((img) => img.isSecondary);
+        const primaryImage = uploadedImages.find(
+          (img) => img.isPrimary && img.url !== editingProduct?.mainImage,
+        );
+        const secondaryImage = uploadedImages.find(
+          (img) => img.isSecondary && img.url !== editingProduct?.secondaryImage,
+        );
         const galleryImages = uploadedImages.filter(
-          (img) => !img.isPrimary && !img.isSecondary,
+          (img) => !img.isPrimary && !img.isSecondary && !savedUrls.has(img.url),
         );
 
         // Upload primary image
@@ -1879,10 +1917,12 @@ export default function ProductsPage() {
           errors.push(`${id}: ${err?.message || "failed"}`);
         }
       }
-      toast.success(`Updated ${ok} products`, {
-        description:
-          errors.length > 0 ? `${errors.length} failed` : undefined,
-      });
+      if (errors.length > 0) {
+        toast.error(`${errors.length} of ${selectedIds.length} products were not updated`, {
+          description: errors.slice(0, 3).join("\n"),
+        });
+      }
+      if (ok > 0) toast.success(`Updated ${ok} products`);
       setIsBulkDialogOpen(false);
       setBulkPrice("");
       setBulkStock("");
